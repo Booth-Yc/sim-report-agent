@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>仿真分析报告</title>
+<style>
+:root{--bg:#f5f6f4;--ink:#16181c;--muted:#6b7280;--line:#dfe2e5;--accent:#1a7f5a;--warn:#c2410c;--panel:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:960px;margin:0 auto;padding:0 24px}
+header{background:var(--ink);color:#fff;padding:38px 0 32px;margin-bottom:34px}
+header .tag{font-size:11px;letter-spacing:.14em;color:#9fe3c4;text-transform:uppercase}
+header h1{font-size:32px;margin:8px 0 6px;letter-spacing:-.03em}
+header .meta{font-size:12px;color:#9aa0a6}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px 26px;margin-bottom:18px}
+h2{font-size:17px;margin:0 0 18px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.card{background:#fafbfa;border:1px solid var(--line);border-radius:9px;padding:16px 18px}
+.card .k{font-size:12px;color:var(--muted)}
+.card .v{font-size:27px;font-weight:800;letter-spacing:-.03em;margin:6px 0}
+.card .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:3px}
+.card .sub{font-size:11px;color:var(--muted);line-height:1.6}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}
+th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.warn{color:var(--warn);font-weight:600}
+.conclusion{background:#eef7f2;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;font-size:14px;line-height:1.8}
+footer{text-align:center;color:var(--muted);font-size:11px;padding:20px 0 44px}
+@media(max-width:640px){.cards{grid-template-columns:1fr}}
+</style></head><body>
+<header><div class="wrap">
+  <div class="tag">SimReport Agent · Auto-generated</div>
+  <h1>仿真分析报告</h1>
+  <div class="meta">生成时间 2026-12-13 16:54 · 数据源 demo.csv · 工况数 12</div>
+</div></header>
+<div class="wrap">
+  <section><h2>关键指标概览</h2><div class="cards">
+            <div class="card">
+              <div class="k">最大应力</div>
+              <div class="v">402.30<small>MPa</small></div>
+              <div class="sub">均值 239.38 · 最小 156.20 · σ 75.95</div>
+            </div>
+            <div class="card">
+              <div class="k">最大位移</div>
+              <div class="v">3.87<small>mm</small></div>
+              <div class="sub">均值 2.09 · 最小 1.32 · σ 0.67</div>
+            </div>
+            <div class="card">
+              <div class="k">安全系数</div>
+              <div class="v">2.21<small></small></div>
+              <div class="sub">均值 1.67 · 最小 0.78 · σ 0.42</div>
+            </div></div></section>
+  <section><h2>结论与建议</h2><div class="conclusion">本次共分析 12 个工况，其中 <b>1</b> 个安全系数不达标，<b>1</b> 个应力水平显著偏离均值。建议优先复核高风险工况的边界条件与网格质量。</div></section>
+  <section><h2>异常工况（应力偏离）</h2><table><tr><th>工况</th><th>最大应力</th><th>偏离度</th></tr><tr><td>CASE-12</td><td>402.30 MPa</td><td class='warn'>+2.15σ</td></tr></table></section>
+  <section><h2>安全系数判据筛查</h2><table><tr><th>工况</th><th>安全系数</th></tr><tr><td>CASE-04</td><td class='warn'>0.78 &lt; 1.0</td></tr></table></section>
+  <section><h2>Agent 执行轨迹</h2><table><tr><th>步骤</th><th>动作</th><th>结果</th></tr><tr><td>0</td><td><b>规划任务分解</b></td><td>拆分为 6 个子任务</td></tr><tr><td>1</td><td><b>调用 tool_load_csv</b></td><td>载入 12 个工况</td></tr><tr><td>2</td><td><b>调用 tool_statistics</b></td><td>完成 3 项指标描述性统计</td></tr><tr><td>3</td><td><b>调用 tool_detect_outliers</b></td><td>发现 1 个应力异常工况</td></tr><tr><td>4</td><td><b>调用 tool_safety_judgement</b></td><td>发现 1 个安全系数不达标工况</td></tr><tr><td>5</td><td><b>调用 tool_rank</b></td><td>识别应力最高的 3 个工况</td></tr><tr><td>6</td><td><b>汇总生成报告</b></td><td>整合分析结果，输出 HTML 报告</td></tr></table></section>
+</div>
+<footer>由 SimReport Agent 自动生成 · 纯 Python 标准库 · 无外部 API</footer>
+</body></html>
