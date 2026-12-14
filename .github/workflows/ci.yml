@@ -1,0 +1,30 @@
+name: CI
+
+# 每次 push 和 PR 都自动跑测试 + 冒烟自检 + 真实生成一次报告。
+# 这是作品「工程化」的关键信号：有回归保护，而不是改一下就坏。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: 运行单元测试
+        run: python -m unittest discover -s tests -v
+      - name: 内置冒烟自检
+        run: python agent.py --selftest
+      - name: 真实数据端到端生成
+        run: |
+          python agent.py examples/demo.csv -o /tmp/report.html
+          grep -q "仿真分析报告" /tmp/report.html
