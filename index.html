@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="SimReport Agent —— 在浏览器里输入仿真工况 CSV，自动完成统计、异常检测、安全判据筛查并生成结构化报告。纯前端，无需安装。">
+<title>SimReport Agent · 仿真报告自动生成（在线交互版）</title>
+<style>
+:root{
+  --bg:#0b0c0a; --panel:#141614; --panel2:#1a1c19; --line:#2c2f2a;
+  --ink:#f2f4ef; --muted:#92998c; --accent:#d8ff3e; --warn:#ff8a5b; --ok:#7ee0a6;
+  --font-display:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font-display);-webkit-font-smoothing:antialiased;line-height:1.6}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+
+/* grid background */
+body:before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:linear-gradient(rgba(216,255,62,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(216,255,62,.035) 1px,transparent 1px);
+  background-size:44px 44px}
+.wrap,.hero,.app{position:relative;z-index:1}
+
+header{border-bottom:1px solid var(--line);padding:20px 0}
+header .wrap{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.brand{font-family:var(--font-mono);font-size:12px;letter-spacing:.12em;color:var(--accent)}
+.brand b{color:var(--ink)}
+.ghlink{font-size:12px;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:7px 12px;transition:.2s}
+.ghlink:hover{color:var(--ink);border-color:var(--accent)}
+
+.hero{padding:52px 0 34px}
+.hero .tag{font-family:var(--font-mono);font-size:11px;letter-spacing:.16em;color:var(--accent);text-transform:uppercase}
+.hero h1{font-size:clamp(30px,5vw,54px);letter-spacing:-.04em;line-height:1.08;margin:14px 0 16px;font-weight:800}
+.hero h1 span{color:var(--accent)}
+.hero p{max-width:760px;color:#c7cdbf;font-size:15.5px;margin:0}
+.hero .points{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.hero .points span{font-family:var(--font-mono);font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:5px;padding:5px 10px}
+
+.app{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:18px;padding-bottom:60px;align-items:start}
+@media(max-width:900px){.app{grid-template-columns:1fr}}
+
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.panel-hd{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--line)}
+.panel-hd h2{font-size:13px;letter-spacing:.02em;margin:0;font-weight:700}
+.panel-hd .n{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
+.panel-bd{padding:18px}
+
+label{display:block;font-size:12px;color:var(--muted);margin:0 0 8px;font-weight:600;letter-spacing:.02em}
+textarea{width:100%;height:260px;resize:vertical;background:#0e100d;border:1px solid var(--line);border-radius:9px;color:#dfe6d6;
+  font-family:var(--font-mono);font-size:12px;line-height:1.65;padding:14px;outline:none;transition:.2s;tab-size:2}
+textarea:focus{border-color:var(--accent)}
+.row{display:flex;gap:12px;align-items:flex-end;margin-top:16px;flex-wrap:wrap}
+.field{min-width:150px;flex:1}
+.field input[type=number]{width:100%;background:#0e100d;border:1px solid var(--line);border-radius:8px;color:var(--ink);
+  font-family:var(--font-mono);font-size:14px;padding:10px 12px;outline:none}
+.field input[type=number]:focus{border-color:var(--accent)}
+.btn{font-family:var(--font-display);font-size:13px;font-weight:700;border-radius:8px;padding:11px 16px;cursor:pointer;
+  display:inline-flex;align-items:center;gap:8px;transition:.2s;border:1px solid var(--line);background:transparent;color:var(--ink)}
+.btn:hover{transform:translateY(-2px)}
+.btn-primary{background:var(--accent);color:#111;border-color:var(--accent)}
+.btn-primary:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.btn svg{width:15px;height:15px}
+.hint{font-size:11.5px;color:var(--muted);margin-top:12px;line-height:1.7}
+.hint code{font-family:var(--font-mono);color:#cfe08a;background:rgba(216,255,62,.07);padding:1px 5px;border-radius:4px}
+.err{color:var(--warn);font-size:12.5px;margin-top:10px;min-height:18px}
+
+/* trace */
+.trace{list-style:none;padding:0;margin:0}
+.trace li{display:flex;gap:12px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.06);opacity:0;transform:translateX(-8px);
+  animation:none;transition:.35s}
+.trace li.show{opacity:1;transform:none}
+.trace li:last-child{border-bottom:0}
+.trace .s{font-family:var(--font-mono);font-size:11px;color:#111;background:var(--accent);border-radius:5px;min-width:24px;height:24px;
+  display:grid;place-items:center;flex:none;font-weight:700}
+.trace .a{font-size:12.5px;font-weight:700;color:var(--ink)}
+.trace .r{font-size:11.5px;color:var(--muted);margin-top:2px}
+.trace .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none;margin-top:9px;animation:pulse 1.2s infinite}
+@keyframes pulse{0%,100%{opacity:.3}50%{opacity:1}}
+.empty{color:var(--muted);font-size:13px;text-align:center;padding:40px 10px}
+.empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:6px}
+
+/* report */
+.report-wrap{margin-top:18px}
+.report-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.report-bar .ok-tag{font-family:var(--font-mono);font-size:11px;color:var(--ok);border:1px solid rgba(126,224,166,.35);border-radius:5px;padding:5px 10px}
+iframe{width:100%;height:620px;border:1px solid var(--line);border-radius:12px;background:#fff;display:none}
+
+footer{border-top:1px solid var(--line);padding:22px 0 40px;color:var(--muted);font-size:11.5px;text-align:center}
+footer code{font-family:var(--font-mono);color:#cfe08a}
+</style>
+</head>
+<body>
+
+<header><div class="wrap">
+  <div class="brand">SimReport Agent <b>/ 在线交互版</b></div>
+  <a class="ghlink" href="https://github.com/Booth-Yc/sim-report-agent" target="_blank" rel="noopener">查看 GitHub 仓库 ↗</a>
+</div></header>
+
+<div class="wrap">
+  <section class="hero">
+    <div class="tag">AI × Engineering · Live Demo</div>
+    <h1>把一堆仿真数据，<br><span>变成客户能看懂的结论。</span></h1>
+    <p>输入仿真工况 CSV，Agent 自动跑完「任务规划 → 工具调用 → 异常发现 → 判据筛查 → 报告生成」全流程。每一步动作都记录在执行轨迹里，结果可解释、可追溯。这个页面在浏览器里直接运行，无需安装、无需 API Key。</p>
+    <div class="points">
+      <span>12 工况示例数据已预填</span><span>支持粘贴 / 上传 CSV</span><span>标准差异常检测</span><span>安全系数判据筛查</span><span>报告可下载</span>
+    </div>
+  </section>
+
+  <div class="app">
+    <!-- 输入面板 -->
+    <div class="panel">
+      <div class="panel-hd"><h2>① 输入仿真数据</h2><span class="n">CSV</span></div>
+      <div class="panel-bd">
+        <label for="csv">工况数据（可直接修改，或上传自己的 CSV 覆盖）</label>
+        <textarea id="csv" spellcheck="false"></textarea>
+        <div class="row">
+          <div class="field">
+            <label for="limit">安全系数下限（低于则判为不达标）</label>
+            <input type="number" id="limit" value="1.0" step="0.1" min="0">
+          </div>
+          <div class="field">
+            <label for="outlierK">异常检测阈值（偏离均值 N 倍标准差）</label>
+            <input type="number" id="outlierK" value="1.8" step="0.1" min="0.1">
+          </div>
+        </div>
+        <div class="row">
+          <label class="btn" for="file">↑ 上传 CSV 文件
+            <input type="file" id="file" accept=".csv,text/csv" style="display:none">
+          </label>
+          <button class="btn btn-primary" id="run">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9-5.5z"/></svg>
+            生成分析报告
+          </button>
+        </div>
+        <div class="err" id="err"></div>
+        <div class="hint">数据格式：每行一个工况，列为 <code>case,material,max_stress,max_displacement,safety_factor</code>。改完点「生成分析报告」即可。这就是本地脚本 <code>python3 agent.py demo.csv</code> 的浏览器版本。</div>
+      </div>
+    </div>
+
+    <!-- 执行轨迹 -->
+    <div class="panel">
+      <div class="panel-hd"><h2>② Agent 执行轨迹</h2><span class="n" id="traceCount">待运行</span></div>
+      <div class="panel-bd" id="traceBody">
+        <div class="empty" id="emptyState"><b>等待任务</b>点击左侧「生成分析报告」，看看 Agent 每一步做了什么。</div>
+        <ul class="trace" id="trace"></ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 报告 -->
+  <div class="panel report-wrap" id="reportPanel" style="display:none">
+    <div class="panel-hd"><h2>③ 生成的分析报告</h2><span class="n">HTML Report</span></div>
+    <div class="panel-bd">
+      <div class="report-bar">
+        <span class="ok-tag" id="reportTag">✓ 报告已生成 · 过程可追溯</span>
+        <button class="btn" id="download">↓ 下载报告 HTML</button>
+      </div>
+      <iframe id="reportFrame" title="生成的分析报告"></iframe>
+    </div>
+  </div>
+</div>
+
+<footer>SimReport Agent · 纯前端实现，逻辑与 Python 版一致 · <code>工具层与编排层解耦，结果可解释可追溯</code></footer>
+
+<script>
+/* ===== 示例数据（与 examples/demo.csv 一致） ===== */
+const DEMO_CSV = `case,material,max_stress,max_displacement,safety_factor
+CASE-01,铝合金6061,185.3,2.14,1.45
+CASE-02,铝合金6061,192.7,2.26,1.39
+CASE-03,铝合金6061,188.1,2.19,1.42
+CASE-04,铝合金6061,341.6,3.87,0.78
+CASE-05,结构钢Q345,156.2,1.32,2.21
+CASE-06,结构钢Q345,161.8,1.38,2.14
+CASE-07,结构钢Q345,158.9,1.35,2.18
+CASE-08,结构钢Q345,244.5,2.06,1.41
+CASE-09,钛合金TC4,278.4,1.89,1.92
+CASE-10,钛合金TC4,283.1,1.94,1.89
+CASE-11,钛合金TC4,279.6,1.91,1.91
+CASE-12,钛合金TC4,402.3,2.75,1.33`;
+
+document.getElementById('csv').value = DEMO_CSV;
+
+/* ===== 工具层：与 agent.py 一一对应 ===== */
+function parseCSV(text){
+  // 支持带引号字段的简易 CSV 解析
+  text = text.replace(/^\uFEFF/, '').trim();
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if(!lines.length) throw new Error('CSV 是空的');
+  const parseLine = (line) => {
+    const out=[]; let cur='', q=false;
+    for(let i=0;i<line.length;i++){
+      const c=line[i];
+      if(c==='"'){ if(q && line[i+1]==='"'){cur+='"';i++;} else q=!q; }
+      else if(c===',' && !q){ out.push(cur.trim()); cur=''; }
+      else cur+=c;
+    }
+    out.push(cur.trim()); return out;
+  };
+  const head = parseLine(lines[0]).map(h=>h.toLowerCase());
+  const need = ['case','max_stress','max_displacement','safety_factor'];
+  for(const k of need) if(!head.includes(k)) throw new Error('缺少必要列：'+k+'（表头需含 '+need.join(', ')+'）');
+  const rows = [];
+  for(let i=1;i<lines.length;i++){
+    const cells = parseLine(lines[i]);
+    const r = {};
+    head.forEach((h,j)=> r[h] = cells[j] ?? '');
+    for(const k of ['max_stress','max_displacement','safety_factor']){
+      const v = parseFloat(r[k]);
+      if(!isFinite(v)) throw new Error('第 '+(i+1)+' 行的 '+k+' 不是数字：'+r[k]);
+      r[k] = v;
+    }
+    rows.push(r);
+  }
+  if(!rows.length) throw new Error('没有数据行');
+  return rows;
+}
+
+function tool_statistics(rows, key){
+  const vals = rows.map(r=>r[key]).filter(v=>typeof v==='number' && isFinite(v));
+  if(!vals.length) return null;
+  const n = vals.length;
+  const mean = vals.reduce((a,b)=>a+b,0)/n;
+  const varc = vals.reduce((a,b)=>a+(b-mean)**2,0)/n;
+  return {count:n, min:Math.min(...vals), max:Math.max(...vals), mean, std:Math.sqrt(varc)};
+}
+function tool_detect_outliers(rows, key, threshold){
+  const st = tool_statistics(rows,key);
+  if(!st || st.std===0) return [];
+  return rows.map(r=>({case:r.case, value:r[key], deviation:(r[key]-st.mean)/st.std}))
+    .filter(o=>Math.abs(o.deviation)>threshold);
+}
+function tool_safety_judgement(rows, limit){
+  return rows.filter(r=>r.safety_factor<limit).map(r=>({case:r.case, safety_factor:r.safety_factor}));
+}
+function tool_rank(rows, key, top){
+  return [...rows].sort((a,b)=>b[key]-a[key]).slice(0,top).map(r=>({case:r.case, value:r[key]}));
+}
+
+/* ===== 编排层 + 报告渲染（与 agent.py 一致） ===== */
+const f2 = n => Number(n).toFixed(2);
+function renderReport(data){
+  const labels = {max_stress:['最大应力','MPa'], max_displacement:['最大位移','mm'], safety_factor:['安全系数','']};
+  const statCards = Object.keys(labels).map(k=>{
+    const s = data.stats[k], [label,unit]=labels[k];
+    return `<div class="card"><div class="k">${label}</div><div class="v">${f2(s.max)}<small>${unit}</small></div>
+      <div class="sub">均值 ${f2(s.mean)} · 最小 ${f2(s.min)} · σ ${f2(s.std)}</div></div>`;
+  }).join('');
+  const traceRows = data.trace.map(t=>`<tr><td>${t.step}</td><td><b>${t.action}</b></td><td>${t.result}</td></tr>`).join('');
+  const outlierRows = data.outliers.length
+    ? data.outliers.map(o=>`<tr><td>${o.case}</td><td>${f2(o.value)} MPa</td><td class="warn">${o.deviation>=0?'+':''}${f2(o.deviation)}σ</td></tr>`).join('')
+    : `<tr><td colspan="3">未发现显著异常工况</td></tr>`;
+  const unsafeRows = data.unsafe.length
+    ? data.unsafe.map(u=>`<tr><td>${u.case}</td><td class="warn">${f2(u.safety_factor)} &lt; ${f2(data.limit)}</td></tr>`).join('')
+    : `<tr><td colspan="2">全部工况满足安全系数要求</td></tr>`;
+  const n = data.rows.length;
+  const conclusion = `本次共分析 ${n} 个工况，其中 <b>${data.unsafe.length}</b> 个安全系数不达标，<b>${data.outliers.length}</b> 个应力水平显著偏离均值。`
+    + ((data.unsafe.length||data.outliers.length) ? '建议优先复核高风险工况的边界条件与网格质量。' : '整体设计满足判据要求。');
+  const now = new Date().toLocaleString('zh-CN',{hour12:false});
+  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0"><title>仿真分析报告 · SimReport Agent</title>
+<style>
+:root{--bg:#f5f6f4;--ink:#16181c;--muted:#6b7280;--line:#dfe2e5;--accent:#1a7f5a;--warn:#c2410c;--panel:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:960px;margin:0 auto;padding:0 24px}
+header{background:var(--ink);color:#fff;padding:30px 0 26px;margin-bottom:26px}
+header .tag{font-size:11px;letter-spacing:.14em;color:#9fe3c4;text-transform:uppercase}
+header h1{font-size:28px;margin:8px 0 6px;letter-spacing:-.03em}
+header .meta{font-size:12px;color:#9aa0a6}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin-bottom:16px}
+h2{font-size:16px;margin:0 0 16px;padding-bottom:11px;border-bottom:1px solid var(--line)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.card{background:#fafbfa;border:1px solid var(--line);border-radius:9px;padding:14px 16px}
+.card .k{font-size:12px;color:var(--muted)}
+.card .v{font-size:25px;font-weight:800;letter-spacing:-.03em;margin:6px 0}
+.card .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:3px}
+.card .sub{font-size:11px;color:var(--muted);line-height:1.6}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.warn{color:var(--warn);font-weight:600}
+.conclusion{background:#eef7f2;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;font-size:14px;line-height:1.8}
+footer{text-align:center;color:var(--muted);font-size:11px;padding:16px 0 36px}
+@media(max-width:640px){.cards{grid-template-columns:1fr}}
+</style></head><body>
+<header><div class="wrap"><div class="tag">SimReport Agent · Auto-generated</div>
+<h1>仿真分析报告</h1><div class="meta">生成时间 ${now} · 来源 浏览器在线版 · 工况数 ${n}</div></div></header>
+<div class="wrap">
+<section><h2>关键指标概览</h2><div class="cards">${statCards}</div></section>
+<section><h2>结论与建议</h2><div class="conclusion">${conclusion}</div></section>
+<section><h2>异常工况（应力偏离）</h2><table><tr><th>工况</th><th>最大应力</th><th>偏离度</th></tr>${outlierRows}</table></section>
+<section><h2>安全系数判据筛查</h2><table><tr><th>工况</th><th>安全系数</th></tr>${unsafeRows}</table></section>
+<section><h2>Agent 执行轨迹</h2><table><tr><th>步骤</th><th>动作</th><th>结果</th></tr>${traceRows}</table></section>
+</div><footer>由 SimReport Agent 在线版自动生成 · 纯前端实现 · 无外部 API</footer>
+</body></html>`;
+}
+
+/* ===== 交互 ===== */
+const $ = id => document.getElementById(id);
+let lastReport = '';
+
+$('file').addEventListener('change', e=>{
+  const f = e.target.files[0]; if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ev => { $('csv').value = ev.target.result; $('err').textContent = ''; };
+  reader.readAsText(f, 'UTF-8');
+});
+
+$('run').addEventListener('click', ()=>{
+  $('err').textContent = '';
+  let rows, limit, k;
+  try{
+    rows = parseCSV($('csv').value);
+    limit = parseFloat($('limit').value); if(!isFinite(limit)) throw new Error('安全系数下限不是数字');
+    k = parseFloat($('outlierK').value); if(!isFinite(k)||k<=0) throw new Error('异常阈值需大于 0');
+  }catch(err){ $('err').textContent = '输入有误：'+err.message; return; }
+
+  // 计算（编排层）
+  const stats = {max_stress:tool_statistics(rows,'max_stress'), max_displacement:tool_statistics(rows,'max_displacement'), safety_factor:tool_statistics(rows,'safety_factor')};
+  const outliers = tool_detect_outliers(rows,'max_stress',k);
+  const unsafe = tool_safety_judgement(rows,limit);
+  const riskTop = tool_rank(rows,'max_stress',3);
+  const trace = [
+    {step:0, action:'规划任务分解', result:'拆分为 6 个子任务'},
+    {step:1, action:'调用 tool_load_csv', result:`载入 ${rows.length} 个工况`},
+    {step:2, action:'调用 tool_statistics', result:'完成 3 项指标描述性统计'},
+    {step:3, action:'调用 tool_detect_outliers', result:`发现 ${outliers.length} 个应力异常工况`},
+    {step:4, action:'调用 tool_safety_judgement', result:`发现 ${unsafe.length} 个安全系数不达标工况`},
+    {step:5, action:'调用 tool_rank', result:`识别应力最高的 ${riskTop.length} 个工况：${riskTop.map(r=>r.case).join('、')||'无'}`},
+    {step:6, action:'汇总生成报告', result:'整合分析结果，输出结构化 HTML 报告'}
+  ];
+
+  // 渲染轨迹（逐条动画）
+  $('emptyState').style.display='none';
+  const ul = $('trace'); ul.innerHTML='';
+  $('traceCount').textContent='执行中…';
+  const dot = document.createElement('li');
+  dot.innerHTML='<span class="dot"></span><div><div class="a">Agent 正在执行工具链…</div></div>';
+  ul.appendChild(dot);
+  setTimeout(()=>dot.classList.add('show'),10);
+  let i=0;
+  const timer = setInterval(()=>{
+    if(i===0) dot.remove();
+    const t = trace[i];
+    const li = document.createElement('li');
+    li.innerHTML=`<span class="s">${t.step}</span><div><div class="a">${t.action}</div><div class="r">${t.result}</div></div>`;
+    ul.appendChild(li);
+    requestAnimationFrame(()=>li.classList.add('show'));
+    i++;
+    if(i>=trace.length){ clearInterval(timer); $('traceCount').textContent='完成 · '+trace.length+' 步'; }
+  }, 260);
+
+  // 生成报告
+  lastReport = renderReport({rows, stats, outliers, unsafe, limit, trace});
+  $('reportPanel').style.display='block';
+  const frame = $('reportFrame');
+  frame.style.display='block';
+  frame.srcdoc = lastReport;
+  setTimeout(()=>$('reportPanel').scrollIntoView({behavior:'smooth',block:'start'}), 700);
+});
+
+$('download').addEventListener('click', ()=>{
+  if(!lastReport) return;
+  const blob = new Blob([lastReport],{type:'text/html;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href=url; a.download='sim-report.html'; document.body.appendChild(a); a.click();
+  setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(url);},100);
+});
+</script>
+</body>
+</html>
