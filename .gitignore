@@ -1,0 +1,5 @@
+# 测试/预览产物
+live-demo.png
+*.pyc
+__pycache__/
+report.html

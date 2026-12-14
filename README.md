@@ -79,21 +79,40 @@ CASE-04,铝合金6061,341.6,3.87,0.78
 
 ```
 sim-report-agent/
-├── agent.py              # Agent 核心（工具层 + 编排层 + 报告渲染）
+├── index.html            # 在线交互版（纯前端，HR 零门槛体验）
+├── agent.py              # 编排层 + CLI 入口 + 自检
+├── config.py             # 配置层（dataclass + 环境变量覆盖 + 校验）
+├── tools.py              # 工具层（5 个纯函数，含输入校验）
+├── render.py             # 渲染层（HTML 转义 + 自包含报告）
 ├── examples/
 │   └── demo.csv          # 示例仿真数据（12 工况）
+├── tests/
+│   └── test_agent.py     # 18 个单元测试
+├── .github/workflows/ci.yml  # 多版本 Python 自动回归
+├── ARCHITECTURE.md       # 架构设计文档（分层 / 数据流 / 扩展点 / 取舍）
 ├── demo-report.html      # 示例生成的报告（可直接打开）
 └── README.md
 ```
 
+## 测试与质量
+
+```bash
+python3 -m unittest discover -s tests -v   # 18 个单元测试：正常/边界/异常/安全
+python3 agent.py --selftest                # 内置冒烟自检
+python3 agent.py examples/demo.csv -o report.html
+SIMREPORT_SAFETY_LIMIT=1.2 python3 agent.py examples/demo.csv  # 配置化：不改代码改阈值
+```
+
+CI 会在 3 个 Python 版本上自动跑全部测试与端到端生成。工程设计细节见 `ARCHITECTURE.md`。
+
 ## 可扩展方向
 
-- 接入真实 LLM，由模型自主决定调用哪些工具（当前为固定规划）
+- 接入真实 LLM，由模型自主决定调用哪些工具（当前为固定规划，见架构文档扩展点）
 - 支持更多物理量、材料判据、行业规范
-- 生成 Word / PDF 格式报告
+- 生成 Word / PDF 格式报告（新增平级 renderer 即可）
 - 对接仿真软件后处理接口，自动读取结果文件
 - 加入云图、曲线图等可视化
 
 ---
 
-*本项目用于展示工程背景 + AI Agent 应用能力。示例数据为演示用途。*
+*本项目用于展示工程背景 + AI Agent 应用能力，并演示生产级工程素养（分层、测试、配置、校验、CI）。示例数据为演示用途。*
