@@ -372,6 +372,7 @@ function applyDiscovery(res){
   }
   const b=res.best;
   $('csv').value=b.text;
+  lastSource = b.name;
   $('err').textContent='';
   $('dropStatus').style.color='var(--ok)';
   const extra = res.candidates.length>1 ? '，'+res.candidates.length+' 张候选表里选中的是这张' : '';
@@ -539,7 +540,7 @@ footer{text-align:center;color:var(--muted);font-size:11px;padding:16px 0 36px}
 @media(max-width:640px){.cards{grid-template-columns:1fr}}
 </style></head><body>
 <header><div class="wrap"><div class="tag">SimReport Agent · Auto-generated</div>
-<h1>仿真分析报告</h1><div class="meta">生成时间 ${now} · 来源 浏览器在线版 · 工况数 ${n}</div></div></header>
+<h1>仿真分析报告</h1><div class="meta">生成时间 ${now} · 来源 ${esc(lastSource)} · 工况数 ${n}</div></div></header>
 <div class="wrap">
 <section><h2>关键指标概览</h2><div class="cards">${statCards}</div></section>
 <section><h2>结论与建议</h2><div class="conclusion">${conclusion}</div></section>
@@ -553,12 +554,12 @@ ${narrationHtml}
 
 /* ===== 交互 ===== */
 const $ = id => document.getElementById(id);
-let lastReport = '', lastNarration = '', lastData = null;
+let lastReport = '', lastNarration = '', lastData = null, lastSource = '浏览器在线版';
 
 $('file').addEventListener('change', e=>{
   const f = e.target.files[0]; if(!f) return;
   const reader = new FileReader();
-  reader.onload = ev => { $('csv').value = ev.target.result; $('err').textContent = ''; $('dropStatus').textContent=''; };
+  reader.onload = ev => { $('csv').value = ev.target.result; lastSource = f.name; $('err').textContent = ''; $('dropStatus').textContent=''; };
   reader.readAsText(f, 'UTF-8');
 });
 
