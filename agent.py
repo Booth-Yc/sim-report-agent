@@ -21,6 +21,7 @@ from tools import (
     tool_load_csv, tool_statistics, tool_detect_outliers,
     tool_safety_judgement, tool_rank,
 )
+from discover import discover_result_file
 from render import render_html
 from narrate import narrate, llm_callable_from_env, build_user_prompt
 
@@ -34,6 +35,7 @@ class SimReportAgent:
         self.csv_path = csv_path
         self.config = config or AnalysisConfig.from_env()
         self.trace = []
+        self.discovery = None  # 文件夹发现结果（传文件夹时填充）
 
     def _log(self, step, action, result_summary):
         entry = {"step": step, "action": action, "result": result_summary}
@@ -57,8 +59,16 @@ class SimReportAgent:
     def execute(self):
         """执行：按计划调用工具，逐步观察结果。"""
         cfg = self.config
-        rows = tool_load_csv(self.csv_path, cfg)
-        self._log(1, "调用 tool_load_csv", f"载入 {len(rows)} 个工况")
+        # 入口支持两种路径：单个 CSV，或一个导出的文件夹（自动发现结果表）。
+        if os.path.isdir(self.csv_path):
+            found = discover_result_file(self.csv_path)
+            self.discovery = found
+            rows = found["rows"]
+            self._log(1, "调用 discover_result_file",
+                      f"扫描 {found['scanned']} 个文件，从 {found['name']} 载入 {len(rows)} 个工况")
+        else:
+            rows = tool_load_csv(self.csv_path, cfg)
+            self._log(1, "调用 tool_load_csv", f"载入 {len(rows)} 个工况")
 
         stats = {k: tool_statistics(rows, k) for k in
                  (cfg.stress_key, cfg.displacement_key, cfg.safety_key)}
@@ -84,7 +94,8 @@ class SimReportAgent:
         self._log(6, "汇总生成报告", "整合分析结果，输出 HTML 报告")
         data["trace"] = self.trace
         data["limit"] = self.config.safety_limit
-        data["source"] = os.path.basename(self.csv_path)
+        data["source"] = (self.discovery["name"] if self.discovery
+                          else os.path.basename(self.csv_path))
         return data
 
 
@@ -122,7 +133,8 @@ def _selftest():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="SimReport Agent · 仿真报告自动生成")
-    parser.add_argument("csv", nargs="?", help="仿真结果 CSV 路径")
+    parser.add_argument("csv", nargs="?",
+                        help="仿真结果 CSV 路径，或 ANSYS 导出的文件夹（自动发现结果表）")
     parser.add_argument("-o", "--output", default="report.html", help="输出 HTML 路径")
     parser.add_argument("-v", "--verbose", action="store_true", help="输出详细日志")
     parser.add_argument("--ai", action="store_true",

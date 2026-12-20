@@ -1,0 +1,11 @@
+*** ANSYS MECHANICAL SOLVER LOG ***
+Job: bracket_stress_analysis
+*** SOLUTION ***
+
+   ITERATION   EQUIVALENT STRESS   CONVERGENCE
+        1          1.2345E+03       0.912
+       50          4.2100E+02       0.003
+      100          4.1860E+02       0.0001
+
+Solution converged in 100 iterations.
+Total elapsed time: 42.7 s

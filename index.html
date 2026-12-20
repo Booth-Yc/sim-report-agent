@@ -66,6 +66,11 @@ textarea:focus{border-color:var(--accent)}
 .hint{font-size:11.5px;color:var(--muted);margin-top:12px;line-height:1.7}
 .hint code{font-family:var(--font-mono);color:#cfe08a;background:rgba(216,255,62,.07);padding:1px 5px;border-radius:4px}
 .err{color:var(--warn);font-size:12.5px;margin-top:10px;min-height:18px}
+.dz{position:relative}
+.dz.over textarea{border-color:var(--accent);box-shadow:0 0 0 2px rgba(216,255,62,.18)}
+.dz-hint{position:absolute;top:12px;right:14px;font-family:var(--font-mono);font-size:10px;color:var(--muted);pointer-events:none;letter-spacing:.04em}
+.dz.over .dz-hint{color:var(--accent)}
+.drop-status{font-family:var(--font-mono);font-size:11.5px;color:var(--ok);margin-top:9px;min-height:16px;line-height:1.6}
 
 /* trace */
 .trace{list-style:none;padding:0;margin:0}
@@ -115,7 +120,7 @@ footer code{font-family:var(--font-mono);color:#cfe08a}
     <h1>把一堆仿真数据，<br><span>变成客户能看懂的结论。</span></h1>
     <p>输入仿真工况 CSV，Agent 自动跑完「任务规划 → 工具调用 → 异常发现 → 判据筛查 → 报告生成」全流程。每一步动作都记录在执行轨迹里，结果可解释、可追溯。这个页面在浏览器里直接运行，无需安装、无需 API Key。</p>
     <div class="points">
-      <span>12 工况示例数据已预填</span><span>支持粘贴 / 上传 CSV</span><span>标准差异常检测</span><span>安全系数判据筛查</span><span>报告可下载</span>
+      <span>12 工况示例数据已预填</span><span>拖入文件夹自动发现结果表</span><span>脏数据高容忍解析</span><span>标准差异常检测</span><span>安全系数判据筛查</span><span>报告可下载</span>
     </div>
   </section>
 
@@ -124,8 +129,12 @@ footer code{font-family:var(--font-mono);color:#cfe08a}
     <div class="panel">
       <div class="panel-hd"><h2>① 输入仿真数据</h2><span class="n">CSV</span></div>
       <div class="panel-bd">
-        <label for="csv">工况数据（可直接修改，或上传自己的 CSV 覆盖）</label>
-        <textarea id="csv" spellcheck="false"></textarea>
+        <label for="csv">工况数据（可直接修改，或拖入文件夹 / CSV 自动读取）</label>
+        <div class="dz" id="dz">
+          <span class="dz-hint" id="dzHint">↓ 把 ANSYS 导出的文件夹拖到这里</span>
+          <textarea id="csv" spellcheck="false"></textarea>
+        </div>
+        <div class="drop-status" id="dropStatus"></div>
         <div class="row">
           <div class="field">
             <label for="limit">安全系数下限（低于则判为不达标）</label>
@@ -140,13 +149,16 @@ footer code{font-family:var(--font-mono);color:#cfe08a}
           <label class="btn" for="file">↑ 上传 CSV 文件
             <input type="file" id="file" accept=".csv,text/csv" style="display:none">
           </label>
+          <label class="btn" for="folder">↑ 选择结果文件夹
+            <input type="file" id="folder" webkitdirectory directory multiple style="display:none">
+          </label>
           <button class="btn btn-primary" id="run">
             <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9-5.5z"/></svg>
             生成分析报告
           </button>
         </div>
         <div class="err" id="err"></div>
-        <div class="hint">格式很宽容：支持<b>中文表头</b>（工况/最大应力/安全系数）、列乱序、多余列、空行、<code>#</code> 注释、千分位 <code>1,234.5</code>、单位 <code>185.3 MPa</code>、百分号 <code>85%</code>。直接粘贴或上传软件导出的表格即可，不必手动整理。</div>
+        <div class="hint">把 ANSYS 导出的<b>整个文件夹拖进来</b>（或点「选择结果文件夹」），系统会自动翻遍里面的文件、挑出结果表并解析——不用自己找文件。也支持粘贴 / 上传单个 CSV。格式很宽容：中文表头、列乱序、多余列、空行、<code>#</code> 注释、千分位 <code>1,234.5</code>、单位 <code>185.3 MPa</code>、百分号 <code>85%</code> 都能认。<b>注意</b>：<code>.rst</code> 等二进制求解文件读不了，需先在软件里导出成 CSV/TXT 表格。</div>
       </div>
     </div>
 
@@ -276,6 +288,101 @@ function parseCSV(text){
   }
   if(!rows.length) throw new Error('CSV 中没有数据行');
   return rows;
+}
+
+/* ===== 文件夹发现层：与 discover.py 规则一致 ===== */
+/* 从 ANSYS 导出的文件夹里自动挑出结果表：扩展名筛选 + 内容嗅探打分 + 真解析验证 */
+const TEXT_EXTS = ['.csv','.txt','.dat','.tsv','.log','.out','.asc','.rpt','.tab'];
+const SKIP_EXTS = ['.rst','.rth','.rmg','.rdst','.db','.bin','.ansys','.xlsx','.xls','.png','.jpg','.jpeg','.bmp','.gif','.pdf','.zip','.gz','.7z'];
+const NAME_HINTS = ['result','stress','report','summary','结果','应力','汇总'];
+const SNIFF_LIMIT = 64*1024;
+const REQUIRED_FIELDS = ['max_stress','max_displacement','safety_factor'];
+function sniffScore(text){
+  if(!text) return {score:0, fields:[]};
+  const lines = text.slice(0,SNIFF_LIMIT).split(/\r?\n/).slice(0,40);
+  let best=[];
+  for(const line of lines){
+    const s=line.trim();
+    if(!s || s.startsWith('#') || s.startsWith('//')) continue;
+    const cells = s.replace(/\t/g,',').split(',').map(c=>c.trim());
+    const found = new Set();
+    for(const c of cells){ const canon=canonicalHeader(c); if(canon) found.add(canon); }
+    if(found.size>best.length) best=[...found];
+  }
+  const hit = REQUIRED_FIELDS.filter(f=>best.includes(f)).length;
+  let score = hit*100;
+  if(hit===REQUIRED_FIELDS.length) score+=500;
+  return {score, fields:best};
+}
+function fileExt(name){ const i=name.lastIndexOf('.'); return i<0?'':name.slice(i).toLowerCase(); }
+async function tryCandidate(file){
+  const ext = fileExt(file.name);
+  if(SKIP_EXTS.includes(ext) || !TEXT_EXTS.includes(ext)) return null;
+  let text;
+  try{ text = await file.text(); }catch(e){ return null; }
+  const sn = sniffScore(text);
+  if(sn.score<100) return null;
+  let rows;
+  try{ rows = parseCSV(text); }catch(e){ return null; }
+  let score = sn.score;
+  if(NAME_HINTS.some(h=>file.name.toLowerCase().includes(h.toLowerCase()))) score+=200;
+  return {name:file.name, text, rows, score, fields:sn.fields};
+}
+async function discoverInFiles(files){
+  const candidates=[]; let scanned=0;
+  for(const f of files){
+    if(SKIP_EXTS.includes(fileExt(f.name))) continue;
+    if(!TEXT_EXTS.includes(fileExt(f.name))) continue;
+    scanned++;
+    const c = await tryCandidate(f);
+    if(c) candidates.push(c);
+  }
+  if(!candidates.length) return {scanned, candidates, best:null};
+  candidates.sort((a,b)=>b.score-a.score);
+  return {scanned, candidates, best:candidates[0]};
+}
+// 递归读取拖拽进来的目录（FileSystem Entry API）
+function readEntry(entry){
+  return new Promise(resolve=>{
+    if(entry.isFile){ entry.file(f=>resolve([f]), ()=>resolve([])); }
+    else if(entry.isDirectory){
+      const reader=entry.createReader(), all=[];
+      const batch=()=>reader.readEntries(items=>{
+        if(!items.length){ Promise.all(all.map(readEntry)).then(ns=>resolve(ns.flat())).catch(()=>resolve([])); return; }
+        all.push(...items); batch();
+      }, ()=>resolve([]));
+      batch();
+    } else resolve([]);
+  });
+}
+async function filesFromDrop(e){
+  const items = e.dataTransfer && e.dataTransfer.items;
+  if(items && items.length && items[0].webkitGetAsEntry){
+    const entries=[...items].map(it=>it.webkitGetAsEntry()).filter(Boolean);
+    const nested = await Promise.all(entries.map(readEntry));
+    return nested.flat();
+  }
+  return [...(e.dataTransfer.files||[])];
+}
+function applyDiscovery(res){
+  if(!res.best){
+    $('dropStatus').style.color='var(--warn)';
+    $('dropStatus').textContent='没找到可解析的结果表（扫描了 '+res.scanned+' 个文本类文件）。请确认结果已导出为 CSV/TXT 表格；.rst 等二进制文件读不了。';
+    return;
+  }
+  const b=res.best;
+  $('csv').value=b.text;
+  $('err').textContent='';
+  $('dropStatus').style.color='var(--ok)';
+  const extra = res.candidates.length>1 ? '，'+res.candidates.length+' 张候选表里选中的是这张' : '';
+  $('dropStatus').textContent='✓ 从「'+b.name+'」自动读取 '+b.rows.length+' 个工况（扫描 '+res.scanned+' 个文件'+extra+'）';
+}
+async function handleFolderFiles(files){
+  if(!files.length) return;
+  $('dropStatus').style.color='var(--muted)';
+  $('dropStatus').textContent='正在扫描 '+files.length+' 个文件…';
+  const res = await discoverInFiles(files);
+  applyDiscovery(res);
 }
 
 function tool_statistics(rows, key){
@@ -451,8 +558,29 @@ let lastReport = '', lastNarration = '', lastData = null;
 $('file').addEventListener('change', e=>{
   const f = e.target.files[0]; if(!f) return;
   const reader = new FileReader();
-  reader.onload = ev => { $('csv').value = ev.target.result; $('err').textContent = ''; };
+  reader.onload = ev => { $('csv').value = ev.target.result; $('err').textContent = ''; $('dropStatus').textContent=''; };
   reader.readAsText(f, 'UTF-8');
+});
+
+// 选文件夹按钮：webkitdirectory 让用户选整个目录
+$('folder').addEventListener('change', e=>{
+  handleFolderFiles([...e.target.files]);
+  e.target.value='';
+});
+
+// 拖拽文件夹 / 文件到输入区
+const dz = $('dz');
+['dragenter','dragover'].forEach(ev=>dz.addEventListener(ev, e=>{
+  e.preventDefault(); e.stopPropagation(); dz.classList.add('over');
+  $('dzHint').textContent='松开鼠标，自动找结果表';
+}));
+['dragleave','drop'].forEach(ev=>dz.addEventListener(ev, e=>{
+  e.preventDefault(); e.stopPropagation(); dz.classList.remove('over');
+  $('dzHint').textContent='↓ 把 ANSYS 导出的文件夹拖到这里';
+}));
+dz.addEventListener('drop', async e=>{
+  const files = await filesFromDrop(e);
+  handleFolderFiles(files);
 });
 
 $('run').addEventListener('click', ()=>{

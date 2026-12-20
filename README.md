@@ -88,6 +88,31 @@ CASE-04,铝合金6061,341.6,3.87,0.78
 
 **为什么重要**：客户的数据从来不是干净的教科书表格——把"乱数据"变成"能用输入"这一步，正是 FDE 在现场真正花时间的地方。解析器把这一步产品化了。
 
+### 从整个文件夹自动发现结果表
+
+求解器导出的往往不是一个 CSV，而是**一整个文件夹**：里面混着二进制求解结果（`.rst`/`.rth`）、日志（`.log`/`.out`）、图片，以及真正的结果表。让客户自己翻找既慢又容易选错。
+
+把文件夹交给工具，它会**递归扫描 → 按扩展名筛出文本类 → 内容嗅探打分 → 真解析验证 → 选出最像结果表的那张**，全程自动：
+
+```bash
+# CLI：直接传文件夹路径，自动发现结果表
+python3 agent.py examples/ansys_export/ -o report.html
+```
+
+网页版更直观：把整个文件夹**拖进输入框**（或点「选择结果文件夹」），系统自动找出结果表并填好，不用手动找文件。
+
+| 发现规则 | 说明 |
+|---|---|
+| 扩展名筛选 | 只看 `.csv/.txt/.dat/.tsv/.log/.out/.asc/.rpt/.tab` 文本类；跳过 `.rst/.rth/.png/.xlsx` 等二进制 |
+| 内容嗅探 | 逐行找表头，认出的必需字段（应力/位移/安全系数）越多分越高；三个全中额外加分 |
+| 文件名提示 | 名字含 result / stress / report / 结果 / 应力 / 汇总 的优先 |
+| 真解析验证 | 候选必须能被 `csv_compat` 真正解析出行才算数，避免误把日志当结果表 |
+| 找不到时 | 明确报错并提示需先导出成 CSV/TXT，不静默失败 |
+
+**边界要说清**：工具读不了 `.rst` 这类二进制求解文件——那是求解器的内部格式，必须先在 ANSYS 里导出成表格。这个模块解决的是"从一堆导出文件里自动挑出那张表"，不是"直接解析求解器原生文件"。模拟导出目录见 `examples/ansys_export/`。
+
+Python 与网页版共用同一套发现规则，行为一致。
+
 ## Agent 的工具集
 
 | 工具 | 作用 |
@@ -120,14 +145,17 @@ sim-report-agent/
 ├── config.py             # 配置层（dataclass + 环境变量覆盖 + 校验）
 ├── tools.py              # 工具层（5 个纯函数，含输入校验）
 ├── csv_compat.py         # 脏数据兼容层（中文表头/乱序/千分位/单位/注释…）
+├── discover.py           # 文件夹发现层（递归扫描/嗅探打分/自动挑结果表）
 ├── narrate.py            # 解读层（事实→prompt→模型文字，失败降级）
 ├── render.py             # 渲染层（HTML 转义 + 自包含报告 + 可选解读区块）
 ├── examples/
 │   ├── demo.csv          # 标准示例仿真数据（12 工况）
-│   └── dirty_demo.csv    # 脏格式示例（中文表头/千分位/单位/注释）
+│   ├── dirty_demo.csv    # 脏格式示例（中文表头/千分位/单位/注释）
+│   └── ansys_export/     # 模拟 ANSYS 导出文件夹（混二进制/日志/干扰表+结果表）
 ├── tests/
 │   ├── test_agent.py     # 29 个单元测试（含 11 个解读层测试）
-│   └── test_csv_compat.py # 20 个脏数据解析测试
+│   ├── test_csv_compat.py # 20 个脏数据解析测试
+│   └── test_discover.py  # 10 个文件夹发现测试
 ├── .github/workflows/ci.yml  # 多版本 Python 自动回归
 ├── ARCHITECTURE.md       # 架构设计文档（分层 / 数据流 / 扩展点 / 取舍）
 ├── demo-report.html      # 示例生成的报告（可直接打开）
@@ -137,10 +165,11 @@ sim-report-agent/
 ## 测试与质量
 
 ```bash
-python3 -m unittest discover -s tests -v   # 49 个单元测试：正常/边界/异常/安全/解读层/脏数据
+python3 -m unittest discover -s tests -v   # 59 个单元测试：正常/边界/异常/安全/解读层/脏数据/文件夹发现
 python3 agent.py --selftest                # 内置冒烟自检
 python3 agent.py examples/demo.csv -o report.html          # 标准格式
 python3 agent.py examples/dirty_demo.csv -o report.html    # 脏格式同样能读
+python3 agent.py examples/ansys_export/ -o report.html     # 文件夹：自动发现结果表
 python3 agent.py examples/demo.csv --ai    # 启用 AI 解读（未配置端点则自动降级）
 SIMREPORT_SAFETY_LIMIT=1.2 python3 agent.py examples/demo.csv  # 配置化：不改代码改阈值
 ```
@@ -153,7 +182,7 @@ CI 会在 3 个 Python 版本上自动跑全部测试与端到端生成。工程
 - 多轮追问：对解读段落继续提问，应用层管理会话上下文
 - 支持更多物理量、材料判据、行业规范
 - 生成 Word / PDF 格式报告（新增平级 renderer 即可）
-- 对接仿真软件后处理接口，自动读取结果文件
+- 对接仿真软件后处理接口，直接读取 `.rst` 等二进制求解结果（当前发现层只处理导出的文本表格）
 - 加入云图、曲线图等可视化
 
 ---
