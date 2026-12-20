@@ -22,6 +22,7 @@ from tools import (
     tool_safety_judgement, tool_rank,
 )
 from render import render_html
+from narrate import narrate, llm_callable_from_env, build_user_prompt
 
 logger = logging.getLogger("simreport")
 
@@ -87,11 +88,16 @@ class SimReportAgent:
         return data
 
 
-def build_report(csv_path, config=None):
-    """便捷 API：一步得到渲染好的 HTML 字符串，方便被其他程序调用。"""
+def build_report(csv_path, config=None, call_llm=None):
+    """便捷 API：一步得到渲染好的 HTML 字符串，方便被其他程序调用。
+
+    call_llm: 可选的模型回调 call_llm(system, user) -> str。传入才会生成 AI 解读；
+              不传或失败则报告照常输出（离线降级），数字与判据完全不受影响。
+    """
     agent = SimReportAgent(csv_path, config)
     data = agent.run()
-    return render_html(data), data
+    narration = narrate(data, call_llm) if call_llm else None
+    return render_html(data, narration=narration), data
 
 
 def _selftest():
@@ -119,6 +125,8 @@ def main(argv=None):
     parser.add_argument("csv", nargs="?", help="仿真结果 CSV 路径")
     parser.add_argument("-o", "--output", default="report.html", help="输出 HTML 路径")
     parser.add_argument("-v", "--verbose", action="store_true", help="输出详细日志")
+    parser.add_argument("--ai", action="store_true",
+                        help="启用 AI 工程解读（需配置 SIMREPORT_LLM_* 环境变量；未配置则自动离线降级）")
     parser.add_argument("--selftest", action="store_true", help="运行内置冒烟自检")
     args = parser.parse_args(argv)
 
@@ -138,7 +146,17 @@ def main(argv=None):
         config = AnalysisConfig.from_env()
         agent = SimReportAgent(args.csv, config)
         data = agent.run()
-        html = render_html(data)
+
+        narration = None
+        if args.ai:
+            call = llm_callable_from_env()
+            if call is None:
+                logger.warning("--ai 已指定，但未配置 SIMREPORT_LLM_BASE_URL / API_KEY，"
+                               "本次按离线报告生成（数字不受影响）")
+            else:
+                narration = narrate(data, call)
+                logger.info("AI 工程解读：%s", "已生成" if narration else "调用失败，已降级")
+        html = render_html(data, narration=narration)
         with open(args.output, "w", encoding="utf-8") as f:
             f.write(html)
     except (ValueError, OSError) as exc:
@@ -148,6 +166,8 @@ def main(argv=None):
     print(f"\n[Agent] 报告已生成：{os.path.abspath(args.output)}")
     print(f"[Agent] 结论：{len(data['unsafe'])} 个工况安全系数不达标，"
           f"{len(data['outliers'])} 个应力异常。")
+    if args.ai:
+        print(f"[Agent] AI 解读：{'已写入报告' if narration else '未生成（报告仍完整）'}")
     return 0
 
 

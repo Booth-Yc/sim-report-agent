@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="description" content="SimReport Agent —— 在浏览器里输入仿真工况 CSV，自动完成统计、异常检测、安全判据筛查并生成结构化报告。纯前端，无需安装。">
+<meta name="description" content="SimReport Agent —— 输入仿真工况 CSV，确定性计算统计、异常、判据与报告，再由 AI 生成工程解读。计算归代码，解读归模型。">
 <title>SimReport Agent · 仿真报告自动生成（在线交互版）</title>
 <style>
 :root{
@@ -88,6 +88,16 @@ textarea:focus{border-color:var(--accent)}
 .report-bar .ok-tag{font-family:var(--font-mono);font-size:11px;color:var(--ok);border:1px solid rgba(126,224,166,.35);border-radius:5px;padding:5px 10px}
 iframe{width:100%;height:620px;border:1px solid var(--line);border-radius:12px;background:#fff;display:none}
 
+/* AI 工程解读面板 */
+.ai-panel{margin-top:18px;background:linear-gradient(135deg,rgba(216,255,62,.05),rgba(120,150,255,.05));border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.ai-panel .panel-hd{background:rgba(216,255,62,.03)}
+.ai-badge{font-family:var(--font-mono);font-size:10px;letter-spacing:.08em;color:var(--accent);border:1px solid rgba(216,255,62,.35);border-radius:5px;padding:3px 8px}
+.ai-body{padding:18px 20px;font-size:13.5px;line-height:1.9;color:#dfe6d6;min-height:56px;white-space:pre-wrap}
+.ai-body .caret{display:inline-block;width:7px;height:15px;background:var(--accent);vertical-align:-2px;margin-left:2px;animation:pulse 1s infinite}
+.ai-meta{font-size:11px;color:var(--muted);padding:0 20px 16px}
+.ai-off{color:var(--muted);font-size:12px;padding:16px 20px}
+.ai-note{font-size:11px;color:var(--muted)}
+
 footer{border-top:1px solid var(--line);padding:22px 0 40px;color:var(--muted);font-size:11.5px;text-align:center}
 footer code{font-family:var(--font-mono);color:#cfe08a}
 </style>
@@ -161,10 +171,18 @@ footer code{font-family:var(--font-mono);color:#cfe08a}
       <iframe id="reportFrame" title="生成的分析报告"></iframe>
     </div>
   </div>
+
+  <!-- AI 工程解读 -->
+  <div class="ai-panel" id="aiPanel" style="display:none">
+    <div class="panel-hd"><h2>④ AI 工程解读</h2><span class="ai-badge" id="aiBadge">AI · 生成中</span></div>
+    <div class="ai-body" id="aiBody"></div>
+    <div class="ai-meta" id="aiMeta" style="display:none">基于确定性计算结果生成 · 仅供参考，不替代工程判断</div>
+  </div>
 </div>
 
-<footer>SimReport Agent · 纯前端实现，逻辑与 Python 版一致 · <code>工具层与编排层解耦，结果可解释可追溯</code></footer>
+<footer>SimReport Agent · 计算归代码，解读归模型 · <code>工具层与编排层解耦，结果可解释可追溯</code></footer>
 
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@0.1.4-dev.7a7e653.202612091055/lib/index.global.js"></script>
 <script>
 /* ===== 示例数据（与 examples/demo.csv 一致） ===== */
 const DEMO_CSV = `case,material,max_stress,max_displacement,safety_factor
@@ -239,9 +257,89 @@ function tool_rank(rows, key, top){
   return [...rows].sort((a,b)=>b[key]-a[key]).slice(0,top).map(r=>({case:r.case, value:r[key]}));
 }
 
+/* ===== 云服务层：免密钥 SDK，失败则降级为纯确定性报告 ===== */
+let cloud=null, aiReady=false, aiModel=null, aiController=null;
+const AI_SYSTEM = '你是资深 CAE/有限元仿真工程师，正在为一份仿真分析报告撰写解读。严格约束：只能依据给定的事实数据，不得编造任何数字、工况、原因或结论；不得修改、重算或质疑给定数据；不得输出表格。用中文，分三段：①整体风险概要 ②异常与不达标工况的工程含义 ③下一步排查建议（按优先级）。每段简洁，总计不超过 400 字。措辞克制，用「可能」「建议」等限定词，不把推测写成定论。不要提及「事实数据」「上下文」等字样。';
+
+(function initCloud(){
+  try{
+    if(!window.WorkBuddyCloud) throw new Error('SDK 未加载');
+    cloud = WorkBuddyCloud.createWorkBuddyCloud({
+      endpoint: 'https://simreport-ai.app.workbuddy.host',
+      publishableKey: 'wbpk_YEaqBQOeTSKbL3H851gPEb_g4gOvU3o3OvspOaQKwCHMbmccqBmpoSK'
+    });
+    aiReady = true;
+  }catch(e){ aiReady = false; }
+})();
+
+// 把 data 字典压成精简事实文本——与 narrate.py::build_facts 同一契约
+function buildFacts(data){
+  const s = data.stats, q = n => Number(n).toFixed(2);
+  const line = (st, label, unit) => st
+    ? `- ${label}：最大 ${q(st.max)}${unit}，均值 ${q(st.mean)}${unit}，最小 ${q(st.min)}${unit}，标准差 ${q(st.std)}${unit}`
+    : `- ${label}：无数据`;
+  const L = [`本次分析共 ${data.rows.length} 个工况，安全系数判据下限 ${data.limit}。`,
+    line(s.max_stress,'最大应力','MPa'), line(s.max_displacement,'最大位移','mm'), line(s.safety_factor,'安全系数','')];
+  L.push('- 应力异常工况（|偏离|>阈值）：' + (data.outliers.length
+    ? data.outliers.map(o=>`${o.case} 应力${q(o.value)}MPa 偏离${o.deviation>=0?'+':''}${q(o.deviation)}σ`).join('；') : '无'));
+  L.push('- 安全系数不达标工况：' + (data.unsafe.length
+    ? data.unsafe.map(u=>`${u.case} 系数${q(u.safety_factor)}`).join('；') : '无'));
+  L.push('- 应力最高 Top 工况：' + (data.riskTop.length
+    ? data.riskTop.map(r=>`${r.case} ${q(r.value)}MPa`).join('；') : '无'));
+  return L.join('\n');
+}
+function buildUserPrompt(data){
+  return '以下是仿真分析已经计算完成的结果，请据此撰写工程解读。\n\n' + buildFacts(data)
+    + '\n\n请按三段输出：整体风险概要 / 异常与不达标工况的工程含义 / 下一步排查建议。';
+}
+
+function esc(s){ return String(s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+// 流式生成解读；任何失败都静默降级——报告与数字已在页面上，不受影响
+async function generateNarration(data){
+  if(!aiReady) return;
+  const panel = document.getElementById('aiPanel');
+  const body = document.getElementById('aiBody');
+  const badge = document.getElementById('aiBadge');
+  panel.style.display='block';
+  body.textContent='';
+  badge.textContent='AI · 生成中';
+  let full='';
+  aiController = new AbortController();
+  try{
+    if(!aiModel){
+      const models = await cloud.llm.models.list();
+      aiModel = (models||[]).find(m=>m.disabled!==true) || {id:'auto'};
+    }
+    const stream = cloud.llm.chat.completions.create({
+      model: aiModel.id || 'auto',
+      messages:[{role:'system',content:AI_SYSTEM},{role:'user',content:buildUserPrompt(data)}],
+      stream:true, temperature:0.3, signal:aiController.signal
+    });
+    for await (const chunk of stream){
+      const delta = chunk.choices[0]?.delta;
+      if(delta?.content){ full += delta.content; body.textContent = full; }
+    }
+    if(full.trim()){
+      body.textContent = full.trim();
+      badge.textContent='AI · 已生成';
+      document.getElementById('aiMeta').style.display='block';
+      lastNarration = full.trim();
+      refreshReport(data);  // 把解读段落并入可下载报告
+    }else{
+      panel.style.display='none';
+    }
+  }catch(e){
+    if(aiController && aiController.signal.aborted) return;  // 用户主动停止不算故障
+    panel.style.display='none';  // 静默降级
+  }finally{
+    aiController=null;
+  }
+}
+
 /* ===== 编排层 + 报告渲染（与 agent.py 一致） ===== */
 const f2 = n => Number(n).toFixed(2);
-function renderReport(data){
+function renderReport(data, narration){
   const labels = {max_stress:['最大应力','MPa'], max_displacement:['最大位移','mm'], safety_factor:['安全系数','']};
   const statCards = Object.keys(labels).map(k=>{
     const s = data.stats[k], [label,unit]=labels[k];
@@ -258,6 +356,9 @@ function renderReport(data){
   const n = data.rows.length;
   const conclusion = `本次共分析 ${n} 个工况，其中 <b>${data.unsafe.length}</b> 个安全系数不达标，<b>${data.outliers.length}</b> 个应力水平显著偏离均值。`
     + ((data.unsafe.length||data.outliers.length) ? '建议优先复核高风险工况的边界条件与网格质量。' : '整体设计满足判据要求。');
+  const narrationHtml = (narration && narration.trim())
+    ? `<section><h2>工程解读（AI 生成 · 仅供参考）</h2><div class="ai-nr">${narration.trim().split(/\n+/).map(p=>`<p>${esc(p)}</p>`).join('')}</div></section>`
+    : '';
   const now = new Date().toLocaleString('zh-CN',{hour12:false});
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0"><title>仿真分析报告 · SimReport Agent</title>
@@ -283,6 +384,8 @@ th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
 th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .warn{color:var(--warn);font-weight:600}
 .conclusion{background:#eef7f2;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;font-size:14px;line-height:1.8}
+.ai-nr{background:#f7f8fc;border:1px solid #e4e7f2;border-left:3px solid #5566c4;border-radius:0 9px 9px 0;font-size:13.5px;line-height:1.9;color:#374151}
+.ai-nr p{margin:0 0 10px}.ai-nr p:last-child{margin-bottom:0}
 footer{text-align:center;color:var(--muted);font-size:11px;padding:16px 0 36px}
 @media(max-width:640px){.cards{grid-template-columns:1fr}}
 </style></head><body>
@@ -291,6 +394,7 @@ footer{text-align:center;color:var(--muted);font-size:11px;padding:16px 0 36px}
 <div class="wrap">
 <section><h2>关键指标概览</h2><div class="cards">${statCards}</div></section>
 <section><h2>结论与建议</h2><div class="conclusion">${conclusion}</div></section>
+${narrationHtml}
 <section><h2>异常工况（应力偏离）</h2><table><tr><th>工况</th><th>最大应力</th><th>偏离度</th></tr>${outlierRows}</table></section>
 <section><h2>安全系数判据筛查</h2><table><tr><th>工况</th><th>安全系数</th></tr>${unsafeRows}</table></section>
 <section><h2>Agent 执行轨迹</h2><table><tr><th>步骤</th><th>动作</th><th>结果</th></tr>${traceRows}</table></section>
@@ -300,7 +404,7 @@ footer{text-align:center;color:var(--muted);font-size:11px;padding:16px 0 36px}
 
 /* ===== 交互 ===== */
 const $ = id => document.getElementById(id);
-let lastReport = '';
+let lastReport = '', lastNarration = '', lastData = null;
 
 $('file').addEventListener('change', e=>{
   const f = e.target.files[0]; if(!f) return;
@@ -353,14 +457,26 @@ $('run').addEventListener('click', ()=>{
     if(i>=trace.length){ clearInterval(timer); $('traceCount').textContent='完成 · '+trace.length+' 步'; }
   }, 260);
 
-  // 生成报告
-  lastReport = renderReport({rows, stats, outliers, unsafe, limit, trace});
+  // 生成报告（确定性结果先出；AI 解读稍后异步追加）
+  lastData = {rows, stats, outliers, unsafe, limit, trace, riskTop};
+  lastNarration = '';
+  $('aiPanel').style.display='none';
+  $('aiMeta').style.display='none';
+  if(aiController){ aiController.abort(); aiController=null; }
+  refreshReport();
   $('reportPanel').style.display='block';
   const frame = $('reportFrame');
   frame.style.display='block';
-  frame.srcdoc = lastReport;
   setTimeout(()=>$('reportPanel').scrollIntoView({behavior:'smooth',block:'start'}), 700);
+  // 触发 AI 解读（失败静默降级，不影响上面的报告）
+  generateNarration(lastData);
 });
+
+function refreshReport(){
+  if(!lastData) return;
+  lastReport = renderReport(lastData, lastNarration);
+  $('reportFrame').srcdoc = lastReport;
+}
 
 $('download').addEventListener('click', ()=>{
   if(!lastReport) return;

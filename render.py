@@ -20,8 +20,12 @@ def _f2(n):
     return f"{n:.2f}"
 
 
-def render_html(data, title="仿真分析报告"):
-    """把 data 渲染为完整 HTML 文档字符串。"""
+def render_html(data, title="仿真分析报告", narration=None):
+    """把 data 渲染为完整 HTML 文档字符串。
+
+    narration: 可选的大模型工程解读文字。仅在提供且非空时渲染「工程解读」区块；
+               AI 未接入或失败时传 None，报告其余部分完全不变（降级设计）。
+    """
     stats = data["stats"]
     n = len(data["rows"])
     limit = data.get("limit", 1.0)
@@ -64,6 +68,17 @@ def render_html(data, title="仿真分析报告"):
         if data["unsafe"] or data["outliers"] else "整体设计满足判据要求。"
     )
 
+    # 工程解读区块：只渲染非空文字，且做 HTML 转义（模型输出不可信）
+    narration_html = ""
+    if narration:
+        paras = "".join(
+            f"<p>{_e(p.strip())}</p>" for p in str(narration).split("\n") if p.strip()
+        )
+        narration_html = (
+            '<section><h2>工程解读（AI 生成 · 仅供参考）</h2>'
+            f'<div class="narration">{paras}</div></section>'
+        )
+
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8">
@@ -91,6 +106,10 @@ th,td{{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line)}}
 th{{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}}
 .warn{{color:var(--warn);font-weight:600}}
 .conclusion{{background:#eef7f2;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;font-size:14px;line-height:1.8}}
+.narration{{background:#f7f8fc;border:1px solid #e4e7f2;border-left:3px solid #5566c4;border-radius:0 9px 9px 0;font-size:13.5px;line-height:1.9;color:#374151}}
+.narration p{{margin:0 0 10px}}
+.narration p:last-child{{margin-bottom:0}}
+.narration-note{{display:block;margin-top:12px;font-size:11px;color:#8a90a0}}
 footer{{text-align:center;color:var(--muted);font-size:11px;padding:20px 0 44px}}
 @media(max-width:640px){{.cards{{grid-template-columns:1fr}}}}
 </style></head><body>
@@ -102,6 +121,7 @@ footer{{text-align:center;color:var(--muted);font-size:11px;padding:20px 0 44px}
 <div class="wrap">
   <section><h2>关键指标概览</h2><div class="cards">{"".join(stat_cards)}</div></section>
   <section><h2>结论与建议</h2><div class="conclusion">{conclusion}</div></section>
+  {narration_html}
   <section><h2>异常工况（应力偏离）</h2><table><tr><th>工况</th><th>最大应力</th><th>偏离度</th></tr>{outlier_rows}</table></section>
   <section><h2>安全系数判据筛查</h2><table><tr><th>工况</th><th>安全系数</th></tr>{unsafe_rows}</table></section>
   <section><h2>Agent 执行轨迹</h2><table><tr><th>步骤</th><th>动作</th><th>结果</th></tr>{trace_rows}</table></section>

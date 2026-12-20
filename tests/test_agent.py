@@ -16,6 +16,7 @@ from tools import (
 )
 from agent import SimReportAgent, build_report
 from render import render_html
+from narrate import narrate, build_facts, build_user_prompt, SYSTEM_PROMPT
 
 
 SAMPLE_CSV = (
@@ -153,6 +154,78 @@ class TestAgent(unittest.TestCase):
         agent = SimReportAgent("/nonexistent/file.csv")
         with self.assertRaises(ValueError):
             agent.run()
+
+
+class TestNarration(unittest.TestCase):
+    """解读层：只做叙述不做决策，且失败一律降级。"""
+
+    def setUp(self):
+        path = make_csv()
+        try:
+            self.data = SimReportAgent(path).run()
+        finally:
+            os.unlink(path)
+
+    def test_no_callable_returns_none(self):
+        """未注入模型时返回 None，报告不带解读区块（离线降级）。"""
+        self.assertIsNone(narrate(self.data, None))
+
+    def test_build_facts_contains_calculated_facts_only(self):
+        facts = build_facts(self.data)
+        self.assertIn("安全系数判据下限", facts)
+        self.assertIn("不达标工况", facts)
+        self.assertIn("CASE-03", facts)  # 已算出的异常工况
+        self.assertIn("300.00", facts)
+
+    def test_user_prompt_wraps_facts(self):
+        prompt = build_user_prompt(self.data)
+        self.assertIn(build_facts(self.data), prompt)
+        self.assertIn("工程解读", prompt)
+
+    def test_system_prompt_forbids_fabrication(self):
+        self.assertIn("不得编造", SYSTEM_PROMPT)
+        self.assertIn("不得输出表格", SYSTEM_PROMPT)
+
+    def test_narrate_returns_model_text(self):
+        self.assertEqual(narrate(self.data, lambda s, u: "  解读文字  "), "解读文字")
+
+    def test_narrate_degrades_on_exception(self):
+        def boom(s, u):
+            raise RuntimeError("model down")
+        self.assertIsNone(narrate(self.data, boom))
+
+    def test_narrate_degrades_on_empty(self):
+        self.assertIsNone(narrate(self.data, lambda s, u: "   "))
+        self.assertIsNone(narrate(self.data, lambda s, u: None))
+
+    def test_render_includes_narration_when_given(self):
+        html = render_html(self.data, narration="整体风险偏高。\n建议复核边界条件。")
+        self.assertIn("工程解读（AI 生成", html)
+        self.assertIn("整体风险偏高。", html)
+        self.assertIn("<p>建议复核边界条件。</p>", html)
+
+    def test_render_omits_narration_when_none(self):
+        html = render_html(self.data)
+        self.assertNotIn("工程解读（AI 生成", html)
+
+    def test_render_escapes_narration_html(self):
+        """模型输出不可信，必须转义，防止注入破坏报告结构。"""
+        html = render_html(self.data, narration="<script>alert(1)</script>")
+        self.assertNotIn("<script>alert(1)</script>", html)
+        self.assertIn("&lt;script&gt;", html)
+
+    def test_build_report_offline_matches_online_numbers(self):
+        """有无 AI 解读，确定性数字与结论必须一致。"""
+        path = make_csv()
+        try:
+            off_html, off_data = build_report(path)
+            on_html, _ = build_report(path, call_llm=lambda s, u: "AI 解读段落")
+            self.assertIn("AI 解读段落", on_html)
+            self.assertNotIn("AI 解读段落", off_html)
+            for key in ("unsafe", "outliers", "risk_top"):
+                self.assertEqual(off_data[key], self.data[key])
+        finally:
+            os.unlink(path)
 
 
 if __name__ == "__main__":
