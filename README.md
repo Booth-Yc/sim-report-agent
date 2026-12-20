@@ -1,8 +1,13 @@
 # SimReport Agent · 仿真报告自动生成
 
-> 输入一组仿真工况数据，Agent 自动完成「任务规划 → 工具调用 → 异常发现 → 报告生成」全流程。
+> 计算归代码，解读归模型。输入仿真工况 CSV，确定性计算产出报告，再由 AI 生成工程解读。
 
-这是一个展示 **Agent 编排能力** 的最小可运行示例。它读取仿真正结果 CSV，自动做统计分析、异常检测、安全判据筛查，最后生成一份结构清晰、客户能直接看懂的 HTML 分析报告。整个项目**纯 Python 标准库、零外部 API**，克隆即用。
+这是一个展示 **Agent 编排 + AI 叙述层** 的工程示例：读取仿真结果 CSV，自动做统计分析、异常检测、安全判据筛查，生成结构化 HTML 报告；随后把**已算好的事实**交给大模型，生成一段工程解读（风险概要 / 工程含义 / 排查建议）。
+
+**核心设计取舍**：大模型只做「叙述」，不做「决策」——所有数字、阈值、判据、执行轨迹都由确定性代码产生，模型一个都不碰。它拿到的是结论而非原始数据，只负责说人话；失败则静默降级，报告照常生成。这是高风险工程场景里对 AI 边界的刻意约束。
+
+- **本地 CLI**：纯 Python 标准库、零依赖、克隆即用；AI 解读可选（需自配 OpenAI 兼容端点）。
+- **在线 AI 版**：网页走 WorkBuddy 免密钥网关，流式生成解读，访客无需 API Key。
 
 ## 它体现了什么
 
@@ -32,9 +37,22 @@ python3 agent.py examples/demo.csv
 python3 agent.py examples/demo.csv -o my-report.html
 ```
 
-运行后会在当前目录生成 `report.html`，用浏览器打开即可看到完整报告。
+运行后会在当前目录生成 `report.html`，用浏览器打开即可看到完整报告。无需 `pip install`，无需 API Key。
 
-无需 `pip install`，无需 API Key。
+**在线体验（推荐）**：https://simreport-ai.app.workbuddy.host/?sharecode=LXKIXXAZ37
+粘贴或上传 CSV → 生成报告 → AI 自动流式追加「工程解读」。网页端走免密钥网关，访客不用配 Key。
+另有纯前端版（无 AI，离线可用）：https://booth-yc.github.io/sim-report-agent/
+
+**CLI 启用 AI 解读**（可选，需自配一个 OpenAI 兼容端点；密钥只从环境变量读，绝不写入代码）：
+
+```bash
+export SIMREPORT_LLM_BASE_URL="https://你的端点/v1"
+export SIMREPORT_LLM_API_KEY="你的密钥"
+export SIMREPORT_LLM_MODEL="模型id"
+python3 agent.py examples/demo.csv --ai
+```
+
+未配置环境变量时 `--ai` 会自动降级为离线报告，数字与判据完全不受影响。
 
 ## 输入数据格式
 
@@ -71,23 +89,27 @@ CASE-04,铝合金6061,341.6,3.87,0.78
 
 1. **关键指标概览**：三大指标的极值、均值、标准差
 2. **结论与建议**：自动生成的判断
-3. **异常工况**：应力显著偏离的工况及偏离度
-4. **安全判据筛查**：不达标工况清单
-5. **Agent 执行轨迹**：每一步的动作与结果，过程透明
+3. **工程解读（AI 生成 · 仅供参考）**：仅 AI 可用时出现的叙述段落，含风险概要 / 工程含义 / 排查建议
+4. **异常工况**：应力显著偏离的工况及偏离度
+5. **安全判据筛查**：不达标工况清单
+6. **Agent 执行轨迹**：每一步的动作与结果，过程透明
+
+解读段落与其他内容物理隔离、明确标注「仅供参考」，且模型输出经过 HTML 转义。
 
 ## 项目结构
 
 ```
 sim-report-agent/
-├── index.html            # 在线交互版（纯前端，HR 零门槛体验）
-├── agent.py              # 编排层 + CLI 入口 + 自检
+├── index.html            # 在线版（确定性计算 + 免密钥 AI 流式解读）
+├── agent.py              # 编排层 + CLI 入口 + 自检 + --ai
 ├── config.py             # 配置层（dataclass + 环境变量覆盖 + 校验）
 ├── tools.py              # 工具层（5 个纯函数，含输入校验）
-├── render.py             # 渲染层（HTML 转义 + 自包含报告）
+├── narrate.py            # 解读层（事实→prompt→模型文字，失败降级）
+├── render.py             # 渲染层（HTML 转义 + 自包含报告 + 可选解读区块）
 ├── examples/
 │   └── demo.csv          # 示例仿真数据（12 工况）
 ├── tests/
-│   └── test_agent.py     # 18 个单元测试
+│   └── test_agent.py     # 29 个单元测试（含 11 个解读层测试）
 ├── .github/workflows/ci.yml  # 多版本 Python 自动回归
 ├── ARCHITECTURE.md       # 架构设计文档（分层 / 数据流 / 扩展点 / 取舍）
 ├── demo-report.html      # 示例生成的报告（可直接打开）
@@ -97,9 +119,10 @@ sim-report-agent/
 ## 测试与质量
 
 ```bash
-python3 -m unittest discover -s tests -v   # 18 个单元测试：正常/边界/异常/安全
+python3 -m unittest discover -s tests -v   # 29 个单元测试：正常/边界/异常/安全/解读层
 python3 agent.py --selftest                # 内置冒烟自检
 python3 agent.py examples/demo.csv -o report.html
+python3 agent.py examples/demo.csv --ai    # 启用 AI 解读（未配置端点则自动降级）
 SIMREPORT_SAFETY_LIMIT=1.2 python3 agent.py examples/demo.csv  # 配置化：不改代码改阈值
 ```
 
@@ -107,7 +130,8 @@ CI 会在 3 个 Python 版本上自动跑全部测试与端到端生成。工程
 
 ## 可扩展方向
 
-- 接入真实 LLM，由模型自主决定调用哪些工具（当前为固定规划，见架构文档扩展点）
+- 受限规划（constrained planning）：让模型从白名单工具里选顺序与参数，输出过 schema 校验，不合法回退固定 `plan()`——模型参与调度，但判据不被绕过
+- 多轮追问：对解读段落继续提问，应用层管理会话上下文
 - 支持更多物理量、材料判据、行业规范
 - 生成 Word / PDF 格式报告（新增平级 renderer 即可）
 - 对接仿真软件后处理接口，自动读取结果文件
@@ -115,4 +139,4 @@ CI 会在 3 个 Python 版本上自动跑全部测试与端到端生成。工程
 
 ---
 
-*本项目用于展示工程背景 + AI Agent 应用能力，并演示生产级工程素养（分层、测试、配置、校验、CI）。示例数据为演示用途。*
+*本项目用于展示工程背景 + AI Agent 应用能力，并演示生产级工程素养（分层、测试、配置、校验、降级容灾、CI）。在线版的大模型调用与额度由 WorkBuddy 云服务提供；示例数据为演示用途。*
