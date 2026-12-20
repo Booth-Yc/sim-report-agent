@@ -146,7 +146,7 @@ footer code{font-family:var(--font-mono);color:#cfe08a}
           </button>
         </div>
         <div class="err" id="err"></div>
-        <div class="hint">数据格式：每行一个工况，列为 <code>case,material,max_stress,max_displacement,safety_factor</code>。改完点「生成分析报告」即可。这就是本地脚本 <code>python3 agent.py demo.csv</code> 的浏览器版本。</div>
+        <div class="hint">格式很宽容：支持<b>中文表头</b>（工况/最大应力/安全系数）、列乱序、多余列、空行、<code>#</code> 注释、千分位 <code>1,234.5</code>、单位 <code>185.3 MPa</code>、百分号 <code>85%</code>。直接粘贴或上传软件导出的表格即可，不必手动整理。</div>
       </div>
     </div>
 
@@ -202,12 +202,48 @@ CASE-12,钛合金TC4,402.3,2.75,1.33`;
 document.getElementById('csv').value = DEMO_CSV;
 
 /* ===== 工具层：与 agent.py 一一对应 ===== */
+/* 脏数据兼容层：与 csv_compat.py 规则一致，容忍中文表头/乱序/多余列/千分位/单位/注释行 */
+const FIELD_ALIASES = {
+  case: ['case','casename','caseno','caseid','loadcase','工况','工况编号','工况号','编号','载荷工况','名称'],
+  max_stress: ['maxstress','stress','stressmax','最大应力','应力','峰值应力','最大应力值','等效应力','vonmises'],
+  max_displacement: ['maxdisplacement','maxdisp','displacement','最大位移','位移','最大变形','变形','位移最大值'],
+  safety_factor: ['safetyfactor','safety','sf','安全系数','安全因子','安全度'],
+  material: ['material','mat','材料','牌号','材质']
+};
+const FIELD_LABELS = {case:'工况编号',max_stress:'最大应力',max_displacement:'最大位移',safety_factor:'安全系数'};
+const NUMERIC_KEYS = ['max_stress','max_displacement','safety_factor'];
+function normHeader(h){ return String(h).trim().toLowerCase().replace(/（/g,'(').replace(/）/g,')').replace(/\s+/g,''); }
+function stripParen(s){ return s.replace(/\([^)]*\)/g,''); }
+function canonicalHeader(header){
+  const h=normHeader(header), hb=stripParen(h);
+  let best=null, bestLen=-1;
+  for(const [canon,aliases] of Object.entries(FIELD_ALIASES)){
+    for(const a of aliases){
+      const na=normHeader(a), nab=stripParen(na);
+      if(h===na||hb===nab||h===nab||hb===na){ if(na.length>bestLen){best=canon;bestLen=na.length;} }
+    }
+  }
+  if(best) return best;
+  for(const [canon,aliases] of Object.entries(FIELD_ALIASES)){
+    for(const a of aliases){ const na=stripParen(normHeader(a)); if(na.length>=2 && hb.includes(na)) return canon; }
+  }
+  return null;
+}
+function normalizeNumber(raw){
+  if(typeof raw==='number') return isFinite(raw)?raw:null;
+  if(raw==null) return null;
+  let s=String(raw).trim(); if(!s) return null;
+  s=s.replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1');
+  const m=s.match(/[-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?/);
+  if(!m) return null;
+  const v=Number(m[0]); if(!isFinite(v)) return null;
+  return s.includes('%') ? v/100 : v;
+}
 function parseCSV(text){
-  // 支持带引号字段的简易 CSV 解析
-  text = text.replace(/^\uFEFF/, '').trim();
-  const lines = text.split(/\r?\n/).filter(l => l.trim());
-  if(!lines.length) throw new Error('CSV 是空的');
-  const parseLine = (line) => {
+  const lines=String(text||'').replace(/^\uFEFF/,'').split(/\r?\n/)
+    .filter(l=>{const s=l.trim(); return s && !s.startsWith('#') && !s.startsWith('//');});
+  if(!lines.length) throw new Error('CSV 是空的（或只有空行 / 注释）');
+  const parseLine=(line)=>{
     const out=[]; let cur='', q=false;
     for(let i=0;i<line.length;i++){
       const c=line[i];
@@ -217,22 +253,28 @@ function parseCSV(text){
     }
     out.push(cur.trim()); return out;
   };
-  const head = parseLine(lines[0]).map(h=>h.toLowerCase());
-  const need = ['case','max_stress','max_displacement','safety_factor'];
-  for(const k of need) if(!head.includes(k)) throw new Error('缺少必要列：'+k+'（表头需含 '+need.join(', ')+'）');
-  const rows = [];
+  const head=parseLine(lines[0]);
+  const canonMap={}; const found=new Set();
+  head.forEach((h,j)=>{ const c=canonicalHeader(h); if(c && !found.has(c)){ canonMap[j]=c; found.add(c); } });
+  const need=['max_stress','max_displacement','safety_factor'];
+  const missing=need.filter(k=>!found.has(k));
+  if(missing.length) throw new Error('缺少必要列：'+missing.map(k=>FIELD_LABELS[k]).join('、')+'（识别到的表头：'+head.join(', ')+'）');
+  const rows=[];
   for(let i=1;i<lines.length;i++){
-    const cells = parseLine(lines[i]);
-    const r = {};
-    head.forEach((h,j)=> r[h] = cells[j] ?? '');
-    for(const k of ['max_stress','max_displacement','safety_factor']){
-      const v = parseFloat(r[k]);
-      if(!isFinite(v)) throw new Error('第 '+(i+1)+' 行的 '+k+' 不是数字：'+r[k]);
-      r[k] = v;
+    const cells=parseLine(lines[i]);
+    if(!cells.some(c=>c.trim())) continue;
+    const r={};
+    for(const [j,c] of Object.entries(canonMap)) r[c]=cells[j] ?? '';
+    const caseVal=(r.case||'').trim();
+    r.case=caseVal || ('CASE-'+(rows.length+1));
+    for(const k of NUMERIC_KEYS){
+      const v=normalizeNumber(r[k]);
+      if(v===null) throw new Error('第 '+(i+1)+' 行 '+FIELD_LABELS[k]+' 不是有效数字：'+r[k]);
+      r[k]=v;
     }
     rows.push(r);
   }
-  if(!rows.length) throw new Error('没有数据行');
+  if(!rows.length) throw new Error('CSV 中没有数据行');
   return rows;
 }
 

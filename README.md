@@ -56,13 +56,12 @@ python3 agent.py examples/demo.csv --ai
 
 ## 输入数据格式
 
-CSV，每行一个工况，字段：
+标准格式（每行一个工况）：
 
 ```csv
 case,material,max_stress,max_displacement,safety_factor
 CASE-01,铝合金6061,185.3,2.14,1.45
 CASE-04,铝合金6061,341.6,3.87,0.78
-...
 ```
 
 - `case`：工况编号
@@ -71,7 +70,23 @@ CASE-04,铝合金6061,341.6,3.87,0.78
 - `max_displacement`：最大位移（mm）
 - `safety_factor`：安全系数
 
-换成你自己的仿真数据即可复用。
+**不用手动整理成上面的格式**——解析器（`csv_compat.py`）对真实软件导出中常见的"脏"格式有很高容忍度，以下情况都能直接读：
+
+| 脏格式 | 例子 | 处理结果 |
+|---|---|---|
+| 中文表头 | `工况编号,最大应力,最大位移,安全系数` | 自动识别成标准字段 |
+| 带单位表头 | `最大应力(MPa)`、`最大位移 mm` | 剥掉单位后识别 |
+| 列乱序 / 多余列 | 温度、备注等无关列夹在中间 | 只挑需要的列，忽略其余 |
+| 千分位 | `"1,234.5"` | 读作 1234.5 |
+| 单位后缀 | `185.3 MPa`、`3.87mm` | 提取数字 |
+| 百分号 | `85%` | 读作 0.85 |
+| 科学计数法 | `1.9e0` | 读作 1.9 |
+| 空行 / 注释行 / BOM | `# 说明`、`// 注释` | 自动跳过 |
+| 缺少工况编号列 | 只有数值三列 | 自动编号 CASE-1、CASE-2… |
+
+真实场景里，工程师把 ANSYS / Abaqus 导出的结果表**直接粘贴或上传**即可，省掉手工抄表这一步。字段至少要有「应力 / 位移 / 安全系数」三类（叫法随意），其余都是可选的。完整脏数据样例见 `examples/dirty_demo.csv`。
+
+**为什么重要**：客户的数据从来不是干净的教科书表格——把"乱数据"变成"能用输入"这一步，正是 FDE 在现场真正花时间的地方。解析器把这一步产品化了。
 
 ## Agent 的工具集
 
@@ -104,12 +119,15 @@ sim-report-agent/
 ├── agent.py              # 编排层 + CLI 入口 + 自检 + --ai
 ├── config.py             # 配置层（dataclass + 环境变量覆盖 + 校验）
 ├── tools.py              # 工具层（5 个纯函数，含输入校验）
+├── csv_compat.py         # 脏数据兼容层（中文表头/乱序/千分位/单位/注释…）
 ├── narrate.py            # 解读层（事实→prompt→模型文字，失败降级）
 ├── render.py             # 渲染层（HTML 转义 + 自包含报告 + 可选解读区块）
 ├── examples/
-│   └── demo.csv          # 示例仿真数据（12 工况）
+│   ├── demo.csv          # 标准示例仿真数据（12 工况）
+│   └── dirty_demo.csv    # 脏格式示例（中文表头/千分位/单位/注释）
 ├── tests/
-│   └── test_agent.py     # 29 个单元测试（含 11 个解读层测试）
+│   ├── test_agent.py     # 29 个单元测试（含 11 个解读层测试）
+│   └── test_csv_compat.py # 20 个脏数据解析测试
 ├── .github/workflows/ci.yml  # 多版本 Python 自动回归
 ├── ARCHITECTURE.md       # 架构设计文档（分层 / 数据流 / 扩展点 / 取舍）
 ├── demo-report.html      # 示例生成的报告（可直接打开）
@@ -119,9 +137,10 @@ sim-report-agent/
 ## 测试与质量
 
 ```bash
-python3 -m unittest discover -s tests -v   # 29 个单元测试：正常/边界/异常/安全/解读层
+python3 -m unittest discover -s tests -v   # 49 个单元测试：正常/边界/异常/安全/解读层/脏数据
 python3 agent.py --selftest                # 内置冒烟自检
-python3 agent.py examples/demo.csv -o report.html
+python3 agent.py examples/demo.csv -o report.html          # 标准格式
+python3 agent.py examples/dirty_demo.csv -o report.html    # 脏格式同样能读
 python3 agent.py examples/demo.csv --ai    # 启用 AI 解读（未配置端点则自动降级）
 SIMREPORT_SAFETY_LIMIT=1.2 python3 agent.py examples/demo.csv  # 配置化：不改代码改阈值
 ```

@@ -12,41 +12,24 @@ import math
 import statistics
 
 from config import AnalysisConfig
+from csv_compat import parse_csv_text
 
 NUMERIC_KEYS = ("max_stress", "max_displacement", "safety_factor")
 
 
 def tool_load_csv(path, config=None):
-    """读取仿真结果 CSV，并做结构校验与数值清洗。"""
+    """读取仿真结果 CSV，并做结构校验与数值清洗。
+
+    走 csv_compat 的容忍式解析：支持中文表头、乱序列、多余列、千分位、
+    单位符号、注释行、空行等现实导出中常见的"脏"格式；纯标准 CSV 同样兼容。
+    """
     cfg = config or AnalysisConfig()
     try:
         with open(path, "r", encoding="utf-8-sig", newline="") as f:
-            reader = csv.DictReader(f)
-            if reader.fieldnames is None:
-                raise ValueError("CSV 文件为空或缺少表头")
-            headers = [h.strip() for h in reader.fieldnames]
-            missing = [k for k in cfg.required_columns if k not in headers]
-            if missing:
-                raise ValueError(f"CSV 缺少必要列：{missing}（实际表头：{headers}）")
-            rows = []
-            for line_no, raw in enumerate(reader, start=2):
-                row = {k.strip(): v for k, v in raw.items() if k is not None}
-                for k in NUMERIC_KEYS:
-                    val = (row.get(k) or "").strip()
-                    if val == "":
-                        raise ValueError(f"第 {line_no} 行 {k} 为空")
-                    try:
-                        row[k] = float(val)
-                    except ValueError:
-                        raise ValueError(f"第 {line_no} 行 {k} 不是数字：{val!r}") from None
-                row[cfg.case_key] = (row.get(cfg.case_key) or f"CASE-{line_no-1}").strip()
-                rows.append(row)
+            text = f.read()
     except FileNotFoundError:
         raise ValueError(f"CSV 文件不存在：{path}") from None
-
-    if not rows:
-        raise ValueError("CSV 中没有任何数据行")
-    return rows
+    return parse_csv_text(text)
 
 
 def tool_statistics(rows, key):
