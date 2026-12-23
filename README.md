@@ -109,7 +109,16 @@ python3 agent.py examples/ansys_export/ -o report.html
 | 真解析验证 | 候选必须能被 `csv_compat` 真正解析出行才算数，避免误把日志当结果表 |
 | 找不到时 | 明确报错并提示需先导出成 CSV/TXT，不静默失败 |
 
-**边界要说清**：工具读不了 `.rst` 这类二进制求解文件——那是求解器的内部格式，必须先在 ANSYS 里导出成表格。这个模块解决的是"从一堆导出文件里自动挑出那张表"，不是"直接解析求解器原生文件"。模拟导出目录见 `examples/ansys_export/`。
+**边界要说清**：工具读不了 `.rst` / `d3plot` / `binout` 这类二进制求解文件——那是求解器的内部格式，必须先在 ANSYS / LS-PrePost 里导出成表格。这个模块解决的是"从一堆导出文件里自动挑出那张表"，不是"直接解析求解器原生文件"。模拟导出目录见 `examples/ansys_export/`。
+
+**LS-DYNA（DYNA）用户看这里**：`d3plot*`、`d3dump`、`binout` 都是二进制，直接拖文件夹会显示"没找到结果表"。按 `docs/DYNA_EXPORT_GUIDE.md` 在 LS-PrePost 里导出「最大应力」「最大位移」两条 ASCII 曲线，再用一行命令转成可读取的 CSV：
+
+```bash
+python3 dyna_to_csv.py --stress max_stress.txt --disp max_disp.txt --yield 550 -o dyna_result.csv
+python3 agent.py dyna_result.csv -o report.html
+```
+
+`dyna_to_csv.py` 会自动按「屈服强度 ÷ 最大应力」算出安全系数，输出 SimReport 标准格式（对注释、表头、单位后缀、科学计数法都容忍）。
 
 Python 与网页版共用同一套发现规则，行为一致。
 
@@ -146,6 +155,7 @@ sim-report-agent/
 ├── tools.py              # 工具层（5 个纯函数，含输入校验）
 ├── csv_compat.py         # 脏数据兼容层（中文表头/乱序/千分位/单位/注释…）
 ├── discover.py           # 文件夹发现层（递归扫描/嗅探打分/自动挑结果表）
+├── dyna_to_csv.py        # LS-DYNA 曲线→SimReport CSV 转换（自动算安全系数）
 ├── narrate.py            # 解读层（事实→prompt→模型文字，失败降级）
 ├── render.py             # 渲染层（HTML 转义 + 自包含报告 + 可选解读区块）
 ├── examples/
@@ -155,9 +165,11 @@ sim-report-agent/
 ├── tests/
 │   ├── test_agent.py     # 29 个单元测试（含 11 个解读层测试）
 │   ├── test_csv_compat.py # 20 个脏数据解析测试
-│   └── test_discover.py  # 10 个文件夹发现测试
+│   ├── test_discover.py  # 10 个文件夹发现测试
+│   └── test_dyna_to_csv.py # 3 个 DYNA 转换端到端测试
 ├── .github/workflows/ci.yml  # 多版本 Python 自动回归
 ├── ARCHITECTURE.md       # 架构设计文档（分层 / 数据流 / 扩展点 / 取舍）
+├── docs/DYNA_EXPORT_GUIDE.md # LS-DYNA 导出操作指南
 ├── demo-report.html      # 示例生成的报告（可直接打开）
 └── README.md
 ```
@@ -165,7 +177,7 @@ sim-report-agent/
 ## 测试与质量
 
 ```bash
-python3 -m unittest discover -s tests -v   # 59 个单元测试：正常/边界/异常/安全/解读层/脏数据/文件夹发现
+python3 -m unittest discover -s tests -v   # 62 个单元测试：正常/边界/异常/安全/解读层/脏数据/文件夹发现/DYNA转换
 python3 agent.py --selftest                # 内置冒烟自检
 python3 agent.py examples/demo.csv -o report.html          # 标准格式
 python3 agent.py examples/dirty_demo.csv -o report.html    # 脏格式同样能读
